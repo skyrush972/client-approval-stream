@@ -96,9 +96,9 @@ function AdminPage() {
   const detailRef = useRef<HTMLDivElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const [view, setView] = useState<"dashboard" | "projets" | "nouveau">("dashboard");
+  const [view, setView] = useState<"dashboard" | "projets" | "archives" | "nouveau">("dashboard");
   // Vue à retrouver quand on quitte la fiche de création (retour ou annulation).
-  const returnView = useRef<"dashboard" | "projets">("dashboard");
+  const returnView = useRef<"dashboard" | "projets" | "archives">("dashboard");
   const [notifs, setNotifs] = useState<Notif[]>([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const unread = notifs.filter((n) => !n.read).length;
@@ -126,9 +126,12 @@ function AdminPage() {
 
   const projects = projectsQuery.data ?? [];
   const visibleProjects = useMemo(() => projects.filter((p) => !p.archived_at), [projects]);
+  const archivedProjects = useMemo(() => projects.filter((p) => p.archived_at), [projects]);
+  // La liste affichée : les projets en cours, ou ceux qui sont archivés.
+  const listedProjects = view === "archives" ? archivedProjects : visibleProjects;
   const selected = useMemo(
-    () => visibleProjects.find((p) => p.id === selectedId) ?? null,
-    [visibleProjects, selectedId],
+    () => listedProjects.find((p) => p.id === selectedId) ?? null,
+    [listedProjects, selectedId],
   );
 
 
@@ -209,14 +212,14 @@ function AdminPage() {
   const coverByProject = useMemo(() => {
     const list = overviewQuery.data?.videos ?? [];
     const map = new Map<string, string | null>();
-    for (const p of visibleProjects) {
+    for (const p of projects) {
       const mine = list.filter((v) => v.project_id === p.id);
       const finals = mine.filter((v) => v.kind === "final");
       const others = mine.filter((v) => v.kind !== "final").reverse();
       map.set(p.id, finals[0]?.stream_url ?? others[0]?.stream_url ?? null);
     }
     return map;
-  }, [overviewQuery.data, visibleProjects]);
+  }, [overviewQuery.data, projects]);
 
 
   const togglePaid = useMutation({
@@ -241,6 +244,9 @@ function AdminPage() {
     onSuccess: (_r, { archived }) => {
       void qc.invalidateQueries({ queryKey: ["admin-projects"] });
       void qc.invalidateQueries({ queryKey: ["admin-overview"] });
+      // Le projet change de liste : on referme sa fiche.
+      setSelectedId(null);
+      setConfirmDelete(false);
       toast.success(
         archived
           ? "Projet archivé — il n'apparaît plus chez votre client"
@@ -259,7 +265,8 @@ function AdminPage() {
       void qc.invalidateQueries({ queryKey: ["admin-comments"] });
       setConfirmDelete(false);
       setSelectedId(null);
-      setView("dashboard");
+      // Depuis les archives, on y reste pour pouvoir continuer le ménage.
+      setView((v) => (v === "archives" ? v : "dashboard"));
       toast.success(
         res.files > 0
           ? `Projet supprimé — ${res.removed}/${res.files} fichier(s) retirés du stockage`
@@ -410,7 +417,8 @@ function AdminPage() {
     setEditing(false);
     setPreviewId(null);
     setConfirmDelete(false);
-    setView("projets");
+    const archived = !!projectsRef.current.find((p) => p.id === id)?.archived_at;
+    setView(archived ? "archives" : "projets");
   };
 
   // Ouverture de la fiche de création : on masque toute la liste des projets.
@@ -506,7 +514,7 @@ function AdminPage() {
   }
 
   const detailPanel =
-    view === "projets" && selected ? (
+    (view === "projets" || view === "archives") && selected ? (
       <div ref={detailRef} className="scroll-mt-24 grid grid-cols-12 gap-6">
               <div className="col-span-12 lg:col-span-7">
                 <div className="mb-2">
@@ -732,9 +740,13 @@ function AdminPage() {
       ? "Nouveau projet"
       : view === "dashboard"
         ? "Tableau de bord"
-        : selected
-          ? "Projet client"
-          : "Projets en cours";
+        : view === "archives"
+          ? selected
+            ? "Projet archivé"
+            : "Archives"
+          : selected
+            ? "Projet client"
+            : "Projets en cours";
   return (
     <div className="ambient min-h-screen bg-ink text-ink-foreground">
       <div className="grid grid-cols-12">
@@ -825,6 +837,20 @@ function AdminPage() {
               >
                 Projets
               </button>
+              <button
+                onClick={() => {
+                  setSelectedId(null);
+                  setConfirmDelete(false);
+                  setView("archives");
+                }}
+                className={`block w-full rounded-xl px-4 py-3 text-left transition-all hover:pl-5 ${
+                  view === "archives"
+                    ? "bg-gradient-to-r from-accent/20 to-transparent font-semibold text-accent shadow-[inset_2px_0_0_var(--accent)]"
+                    : "text-ink-foreground/60 hover:text-ink-foreground"
+                }`}
+              >
+                Archives{archivedProjects.length > 0 ? ` (${archivedProjects.length})` : ""}
+              </button>
 
               <button
                 onClick={openNewProject}
@@ -914,22 +940,25 @@ function AdminPage() {
           )}
 
           {/* Espace de travail d'un projet ouvert */}
-          {view === "projets" && selected && (
+          {(view === "projets" || view === "archives") && selected && (
             <div>
               <button
                 onClick={() => setSelectedId(null)}
                 className="mb-6 inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm text-ink-foreground/70 ring-1 ring-ink-foreground/10 transition-colors hover:text-ink-foreground"
               >
-                ← Retour aux projets
+                {view === "archives" ? "← Retour aux archives" : "← Retour aux projets"}
               </button>
               {detailPanel}
             </div>
           )}
 
           {/* Grille des projets */}
-          {view === "projets" && !selected && (
+          {(view === "projets" || view === "archives") && !selected && (
             <ProjectCardGrid
-              projects={visibleProjects}
+              projects={listedProjects}
+              emptyMessage={
+                view === "archives" ? "Aucun projet archivé pour l'instant." : undefined
+              }
               covers={coverByProject}
               counts={videoCounts}
               pendingFeedback={pendingFeedback}

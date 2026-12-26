@@ -25,6 +25,33 @@ function r2Config() {
   return { accountId, bucket, accessKeyId, secretAccessKey };
 }
 
+/**
+ * Liste tous les fichiers R2 rangés dans le dossier d'un projet, y compris ceux
+ * qui ne sont plus référencés (master remplacé, envoi abandonné…).
+ */
+async function listR2Objects(prefix: string): Promise<string[]> {
+  const { accountId, bucket, accessKeyId, secretAccessKey } = r2Config();
+  const client = new AwsClient({ accessKeyId, secretAccessKey, region: "auto", service: "s3" });
+  const keys: string[] = [];
+  let token: string | undefined;
+
+  do {
+    const url = new URL(`https://${accountId}.r2.cloudflarestorage.com/${bucket}`);
+    url.searchParams.set("list-type", "2");
+    url.searchParams.set("prefix", prefix);
+    if (token) url.searchParams.set("continuation-token", token);
+
+    const response = await client.fetch(url.toString());
+    if (!response.ok) throw new Error(`Liste R2 refusée (${response.status})`);
+    const xml = await response.text();
+
+    for (const match of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) if (match[1]) keys.push(match[1]);
+    token = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1];
+  } while (token);
+
+  return keys;
+}
+
 async function deleteR2Object(key: string): Promise<boolean> {
   const { accountId, bucket, accessKeyId, secretAccessKey } = r2Config();
   const client = new AwsClient({
@@ -101,21 +128,33 @@ export const deleteProject = createServerFn({ method: "POST" })
       .eq("project_id", data.id);
     if (videosError) throw new Error(`Lecture des fichiers impossible : ${videosError.message}`);
 
-    const keys = Array.from(
-      new Set(
-        (videos ?? [])
-          .flatMap((video) => [video.stream_url, video.download_url])
-          .filter((url): url is string => !!url && url.startsWith(R2_PREFIX))
-          .map((url) => url.slice(R2_PREFIX.length)),
-      ),
-    );
+    const referenced = (videos ?? [])
+      .flatMap((video) => [video.stream_url, video.download_url])
+      .filter((url): url is string => !!url && url.startsWith(R2_PREFIX))
+      .map((url) => url.slice(R2_PREFIX.length));
+
+    let stored: string[] = [];
+    try {
+      stored = await listR2Objects(`${data.id}/`);
+    } catch (listError) {
+      // Sans droit de liste, on retire au moins les fichiers connus du projet.
+      console.error(listError);
+    }
+    const keys = Array.from(new Set([...referenced, ...stored]));
 
     let removed = 0;
     for (const key of keys) {
       if (await deleteR2Object(key)) removed += 1;
     }
 
-    const { error } = await supabaseAdmin.from("projects").delete().eq("id", data.id);
+    // Si un fichier résiste, on garde le projet pour pouvoir réessayer.
+    if (removed < keys.length) {
+      throw new Error(
+        `${keys.length - removed} fichier(s) n'ont pas pu être retirés du stockage. Le projet est conservé, réessayez.`,
+      );
+    }
+
+    const { error } = await context.supabase.from("projects").delete().eq("id", data.id);
     if (error) throw new Error(`Suppression impossible : ${error.message}`);
 
     return { files: keys.length, removed, title: project.title };

@@ -56,6 +56,7 @@ export function ProjectCardGrid({
   detail,
   onOpen,
   onDelete,
+  emptyMessage = "Aucun projet pour l'instant. Créez-en un pour votre premier client.",
 }: {
   projects: ProjectCardItem[];
   covers: Map<string, string | null>;
@@ -65,11 +66,12 @@ export function ProjectCardGrid({
   detail?: ReactNode;
   onOpen: (id: string) => void;
   onDelete?: (id: string) => void;
+  emptyMessage?: string | undefined;
 }) {
   if (projects.length === 0) {
     return (
       <p className="rounded-lg bg-ink-foreground/5 px-4 py-6 text-center text-sm text-ink-foreground/50 ring-1 ring-ink-foreground/10">
-        Aucun projet pour l'instant. Créez-en un pour votre premier client.
+        {emptyMessage}
       </p>
     );
   }
@@ -127,7 +129,7 @@ export function ProjectCardGrid({
                   aria-label={`Supprimer le projet de ${p.client_name}`}
                   title="Supprimer ce projet"
                   onClick={() => onDelete(p.id)}
-                  className="absolute right-4 top-4 grid size-8 place-items-center rounded-md bg-ink/80 text-ink-foreground/60 opacity-0 ring-1 ring-ink-foreground/15 backdrop-blur transition-all hover:bg-destructive/90 hover:text-destructive-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                  className="absolute right-4 top-4 grid size-8 place-items-center rounded-md bg-ink/80 text-ink-foreground/60 opacity-0 ring-1 ring-ink-foreground/15 backdrop-blur transition-all hover:bg-destructive/90 hover:text-destructive-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Trash2 className="size-4" />
                 </button>
